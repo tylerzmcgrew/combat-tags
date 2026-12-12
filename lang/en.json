@@ -44,6 +44,19 @@
     "FluxName": "Initiative Flux rerolls initiative",
     "FluxHint": "In a combat with the Initiative Flux tag, everyone's initiative is rerolled at the start of each new round.",
     "FluxFlavor": "Initiative Flux",
-    "FluxChat": "Initiative Flux: everyone rerolls initiative for round {round}."
+    "FluxChat": "Initiative Flux: everyone rerolls initiative for round {round}.",
+    "Group": {
+      "tactics": "How they fight",
+      "intent": "What they want",
+      "abilities": "Their abilities",
+      "initiative": "Initiative",
+      "foes": "Who you face",
+      "battlefield": "Battlefield",
+      "other": "Other"
+    },
+    "GroupTip": "The group this tag is shown in",
+    "HudName": "Show the tags on screen",
+    "HudHint": "Keep the combat's tags in view during the fight: under the Carousel Combat Tracker when it is open, otherwise at the top of the screen. Hover a tag to read what it means.",
+    "HudHidden": "The players can't see these tags yet"
   }
 }

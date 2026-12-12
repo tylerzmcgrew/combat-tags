@@ -1,19 +1,41 @@
 /* Combat Tags */
 
-/* the row of tags on the combat tracker */
-.ct-strip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; margin: 2px 0 4px; border-top: 1px solid var(--color-border, #555); border-bottom: 1px solid var(--color-border, #555); font-size: var(--font-size-12, 12px); }
+/* the tags on the combat tracker: a header line, then one row per group */
+.ct-strip { padding: 4px 8px 6px; margin: 2px 0 4px; border-top: 1px solid var(--color-border, #555); border-bottom: 1px solid var(--color-border, #555); font-size: var(--font-size-12, 12px); }
 .ct-strip.hidden-tags { opacity: 0.7; border-style: dashed; }
+.ct-strip-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; font-weight: bold; }
+.ct-strip-head span { flex: 1; }
 .ct-strip .ct-lead { opacity: 0.7; }
-.ct-strip .ct-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.ct-strip .ct-chips { display: flex; flex-direction: column; gap: 3px; }
 .ct-strip .ct-none { opacity: 0.6; }
-.ct-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; background: rgba(120, 90, 200, 0.25); border: 1px solid rgba(160, 130, 240, 0.55); white-space: nowrap; cursor: help; }
-.ct-chip.clash { background: rgba(200, 60, 60, 0.3); border-color: rgba(240, 90, 90, 0.8); }
-.ct-strip .ct-controls { display: flex; gap: 8px; }
+.ct-group-row { display: flex; align-items: baseline; gap: 6px; border-left: 3px solid var(--ct-group, #888); padding-left: 6px; }
+.ct-group-name { flex: 0 0 6.5em; font-size: 0.85em; opacity: 0.75; text-transform: uppercase; letter-spacing: 0.03em; }
+.ct-group-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.ct-chip { --ct-group: #888; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; white-space: nowrap; cursor: help;
+  background: color-mix(in srgb, var(--ct-group) 28%, transparent); border: 1px solid color-mix(in srgb, var(--ct-group) 80%, transparent); }
+.ct-chip i { color: color-mix(in srgb, var(--ct-group) 55%, white); }
+.ct-chip.clash { background: rgba(200, 60, 60, 0.35); border-color: rgba(240, 90, 90, 0.95); box-shadow: 0 0 4px rgba(240, 90, 90, 0.8); }
+.ct-strip .ct-controls { display: flex; gap: 8px; font-weight: normal; }
 .ct-strip .ct-controls a { cursor: pointer; opacity: 0.8; }
 .ct-strip .ct-controls a:hover { opacity: 1; text-shadow: 0 0 6px var(--color-shadow-primary, #ff6400); }
 
+/* the bar on screen (under the Carousel, or at the top of the screen) */
+.ct-hud { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; pointer-events: auto; font-size: 13px; color: #eee;
+  padding: 4px 10px; margin: 4px auto 0; width: fit-content; max-width: min(900px, 90vw); border-radius: 8px; background: rgba(15, 12, 24, 0.82);
+  border: 1px solid rgba(160, 130, 240, 0.45); box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
+.ct-hud.hidden-tags { opacity: 0.55; border-style: dashed; }
+.ct-hud-group { display: inline-flex; flex-wrap: wrap; gap: 4px; padding-left: 7px; border-left: 3px solid var(--ct-group, #888); }
+.ct-hud .ct-chip { color: #eee; }
+.ct-hud.on-top { position: relative; z-index: 30; }
+#combat-dock:has(> .ct-hud) { flex-direction: column; align-items: center; }
+#combat-dock > .ct-hud { flex: 0 0 auto; }
+#combat-dock:has(> .ct-hud.floating) { position: relative; }
+#combat-dock > .ct-hud.floating { position: absolute; left: 50%; transform: translateX(-50%); margin: 0; z-index: 5; width: max-content; max-width: 100%; transition: top 0.2s ease-in-out; }
+
 /* the tag picker */
-.combat-tags-dialog .ct-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 6px 0; }
+.combat-tags-dialog .ct-pick-group { margin: 0 0 6px; padding: 2px 10px 4px; border: 1px solid var(--color-border, #555); border-left: 4px solid var(--ct-group, #888); border-radius: 4px; }
+.combat-tags-dialog .ct-pick-group legend { padding: 0 4px; font-weight: bold; font-size: 0.9em; text-transform: uppercase; letter-spacing: 0.03em; }
+.combat-tags-dialog .ct-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 2px 0; }
 .combat-tags-dialog .ct-pick { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .combat-tags-dialog .ct-pick i { width: 18px; text-align: center; }
 .combat-tags-dialog .ct-pick.blocked { opacity: 0.4; text-decoration: line-through; cursor: not-allowed; }
@@ -24,16 +46,21 @@
   box-shadow: 0 0 30px rgba(120, 90, 200, 0.6); opacity: 0; transition: opacity 0.35s, transform 0.35s; cursor: pointer; pointer-events: auto; }
 .ct-banner.open { opacity: 1; transform: translate(-50%, 0); }
 .ct-banner header { font-size: 20px; font-weight: bold; text-align: center; margin-bottom: 8px; letter-spacing: 0.05em; }
+.ct-banner-groups { display: flex; flex-direction: column; gap: 8px; }
+.ct-banner section { border-left: 3px solid var(--ct-group, #888); padding-left: 10px; }
+.ct-banner h4 { margin: 0 0 3px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: color-mix(in srgb, var(--ct-group) 60%, white); border: none; }
 .ct-banner ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ct-banner li { display: flex; gap: 10px; align-items: flex-start; }
-.ct-banner li > i { font-size: 22px; width: 28px; text-align: center; color: #c8b4ff; margin-top: 2px; }
+.ct-banner li > i { font-size: 22px; width: 28px; text-align: center; color: color-mix(in srgb, var(--ct-group, #a08cff) 60%, white); margin-top: 2px; }
 .ct-banner li b { display: block; font-size: 15px; }
 .ct-banner li span { font-size: 13px; opacity: 0.85; }
 .ct-banner footer { text-align: center; font-size: 11px; opacity: 0.6; margin-top: 8px; }
 
 /* the chat card */
 .ct-chat h3 { margin: 0 0 4px; font-size: 1.15em; border-bottom: 1px solid var(--color-border, #777); }
-.ct-chat ul { margin: 0; padding-left: 4px; list-style: none; }
+.ct-chat section { border-left: 3px solid var(--ct-group, #888); padding-left: 6px; margin: 4px 0; }
+.ct-chat h4 { margin: 0; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; border: none; }
+.ct-chat ul { margin: 0; padding-left: 0; list-style: none; }
 .ct-chat li { margin: 3px 0; }
 .ct-chat li i { width: 16px; text-align: center; }
 
@@ -45,6 +72,7 @@
 .combat-tags-editor .ct-row-head .ct-preview { width: 22px; text-align: center; font-size: 16px; }
 .combat-tags-editor .ct-row-head input[name^="name-"] { flex: 1; }
 .combat-tags-editor .ct-row-head input[name^="icon-"] { flex: 1; }
+.combat-tags-editor .ct-row-head select { flex: 0 0 9em; }
 .combat-tags-editor .ct-row-head button { flex: 0 0 32px; }
 .combat-tags-editor textarea { width: 100%; resize: vertical; }
 .combat-tags-editor .ct-excl { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; font-size: 12px; }
