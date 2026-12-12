@@ -1,0 +1,330 @@
+/**
+ * Combat Tags: tags that tell the players what kind of fight this is (Cunning, Ruthless, Boss, Minion, Lair...).
+ *
+ * - Each creature (actor) can carry its own tags. A combat gathers the tags of every creature in it,
+ *   and the GM can add or take away tags for that one combat.
+ * - The players do not see them until initiative is rolled (or the combat starts, or the GM shows them):
+ *   then a banner shows them to everyone, a chat card lists them, and they stay on the combat tracker.
+ * - Some tags cannot go together (Idiotic and Cunning, Merciful and Ruthless...): the pickers grey them out.
+ * - Initiative Flux can reroll everyone's initiative at the start of each round.
+ */
+const MOD = "combat-tags";
+const loc = (key, data) => (data ? game.i18n.format(`COMBATTAGS.${key}`, data) : game.i18n.localize(`COMBATTAGS.${key}`));
+const esc = s => foundry.utils.escapeHTML(String(s ?? ""));
+
+/** The tags a new world starts with. The GM can change them all (Configure Settings > Combat Tags > Edit tags). */
+const DEFAULT_TAGS = [
+  { id: "idiotic", name: "Idiotic", icon: "fa-solid fa-face-dizzy", text: "The enemy is played in a suboptimal way when it comes to maximizing its turns during combat.", excludes: ["cunning", "mastermind"] },
+  { id: "merciful", name: "Merciful", icon: "fa-solid fa-hand-holding-heart", text: "The enemy actively tries not to kill you during combat.", excludes: ["ruthless", "bloodlust"] },
+  { id: "cunning", name: "Cunning", icon: "fa-solid fa-chess-knight", text: "This enemy makes very few purposeful mistakes by the DM during combat. Additionally this enemy will try to use the environment and assess the abilities of the player characters.", excludes: ["idiotic", "mastermind"] },
+  { id: "ruthless", name: "Ruthless", icon: "fa-solid fa-skull", text: "The enemy will actively attempt to execute and finish off player characters even after they have been downed.", excludes: ["merciful", "bloodlust"] },
+  { id: "lair", name: "Lair", icon: "fa-solid fa-dungeon", text: "The environment/lair itself participates in the encounter through special effects.", excludes: [] },
+  { id: "destroyer", name: "Destroyer", icon: "fa-solid fa-hammer", text: "Can destroy magic items or other important equipment.", excludes: [] },
+  { id: "combo", name: "Combo", icon: "fa-solid fa-link", text: "The creature's abilities are designed to synergize with one another and can create combinations.", excludes: ["cascading"] },
+  { id: "flux", name: "Initiative Flux", icon: "fa-solid fa-shuffle", text: "You reroll for initiative at the start of each round.", excludes: [] },
+  { id: "initiator", name: "Initiator", icon: "fa-solid fa-forward-fast", text: "The enemy in combat has the ability to alter its initiative.", excludes: [] },
+  { id: "mastermind", name: "Master Mind", icon: "fa-solid fa-brain", text: "This enemy is allowed to use the full extent of the DM's knowledge of the game. Additionally this enemy will try to use the environment and assess the abilities of the player characters.", excludes: ["cunning", "idiotic"] },
+  { id: "bloodlust", name: "Bloodlust", icon: "fa-solid fa-droplet", text: "The monster will prioritize securing a character's permanent death, even if doing so results in a massive tactical detriment to itself.", excludes: ["ruthless", "merciful"] },
+  { id: "humiliation", name: "Humiliation", icon: "fa-solid fa-mask", text: "Has the explicit intent to excessively harm, mutilate, or permanently alter a character in a way that visually or mechanically persists beyond physical death.", excludes: [] },
+  { id: "cascading", name: "Cascading Combo", icon: "fa-solid fa-angles-up", text: "The creature's abilities are designed to synergize with one another and can create combinations that become exponentially more powerful the longer the combat goes on.", excludes: ["combo"] },
+  { id: "player", name: "Player", icon: "fa-solid fa-user-group", text: "This combat has creatures that have features that are similar or are exactly the same as options that players choose during character creation.", excludes: [] },
+  { id: "mana", name: "Mana Adept", icon: "fa-solid fa-wand-sparkles", text: "This combat has creatures that use mana as a resource.", excludes: [] },
+  { id: "stamina", name: "Stamina Adept", icon: "fa-solid fa-person-running", text: "This combat has creatures that use stamina as a resource.", excludes: [] },
+  { id: "boss", name: "Boss", icon: "fa-solid fa-crown", text: "This combat has creatures that are considered a boss using reaction points and or Round Actions.", excludes: [] },
+  { id: "minion", name: "Minion", icon: "fa-solid fa-users", text: "This combat has creatures that are considered a minion. Minions are easier to kill.", excludes: [] }
+];
+
+// ---------------------------------------------------------------- the tags
+
+/** Every tag, in the GM's order. Exclusions are made two-way, so a tag only has to name the other once. */
+function allTags() {
+  const list = foundry.utils.deepClone(game.settings.get(MOD, "tags") ?? DEFAULT_TAGS).filter(t => t?.id);
+  const byId = new Map(list.map(t => [t.id, t]));
+  for (const t of list) { t.excludes = (t.excludes ?? []).filter(id => byId.has(id) && id !== t.id); t.icon ||= "fa-solid fa-tag"; }
+  for (const t of list) for (const id of t.excludes) { const o = byId.get(id); if (!o.excludes.includes(t.id)) o.excludes.push(t.id); }
+  return list;
+}
+const tagMap = () => new Map(allTags().map(t => [t.id, t]));
+
+/** The tags a creature carries. */
+const actorTags = actor => [...(actor?.getFlag(MOD, "tags") ?? [])];
+
+/** The tags gathered from the creatures in a combat (before the GM's changes for this combat). */
+function gatheredTags(combat) {
+  const ids = new Set();
+  for (const c of combat?.combatants ?? []) for (const id of actorTags(c.actor)) ids.add(id);
+  return ids;
+}
+
+/** A combat's tags: gathered from its creatures, plus the ones the GM added, less the ones the GM took away. Returns tag objects in order. */
+function combatTags(combat) {
+  if (!combat) return [];
+  const ids = gatheredTags(combat), added = combat.getFlag(MOD, "added") ?? [], removed = combat.getFlag(MOD, "removed") ?? [];
+  for (const id of added) ids.add(id);
+  for (const id of removed) ids.delete(id);
+  return allTags().filter(t => ids.has(t.id));
+}
+
+/** Pairs of tags in this combat that should not go together. */
+function conflicts(tags) {
+  const ids = new Set(tags.map(t => t.id)), out = [];
+  for (const t of tags) for (const x of t.excludes) if (ids.has(x) && t.id < x) out.push([t.id, x]);
+  return out;
+}
+
+const isRevealed = combat => !!combat?.getFlag(MOD, "revealed");
+
+// ---------------------------------------------------------------- choosing tags
+
+/**
+ * A dialog of every tag, the chosen ones ticked. Ticking a tag greys out the tags it cannot go with.
+ * Resolves to the chosen ids, or null if cancelled.
+ */
+async function pickTags(title, chosen, hint = "") {
+  const tags = allTags(), set = new Set(chosen);
+  const rows = tags.map(t => `
+    <label class="ct-pick" data-id="${esc(t.id)}" data-excludes="${esc(t.excludes.join(" "))}" data-tooltip="${esc(t.text)}">
+      <input type="checkbox" name="${esc(t.id)}" ${set.has(t.id) ? "checked" : ""}>
+      <i class="${esc(t.icon)}"></i><span>${esc(t.name)}</span>
+    </label>`).join("");
+  const content = `${hint ? `<p class="hint">${esc(hint)}</p>` : ""}<div class="ct-picker">${rows}</div>`;
+  const sync = root => {
+    const on = new Set([...root.querySelectorAll(".ct-pick input:checked")].map(i => i.name));
+    for (const lab of root.querySelectorAll(".ct-pick")) {
+      const input = lab.querySelector("input"), blocked = !input.checked && lab.dataset.excludes.split(" ").some(x => on.has(x));
+      input.disabled = blocked; lab.classList.toggle("blocked", blocked);
+    }
+  };
+  return foundry.applications.api.DialogV2.wait({
+    window: { title, icon: "fa-solid fa-tags" }, classes: ["combat-tags-dialog"], position: { width: 460 }, content,
+    render: (event, dialog) => { const root = dialog.element; sync(root); root.querySelectorAll(".ct-pick input").forEach(i => i.addEventListener("change", () => sync(root))); },
+    buttons: [
+      { action: "save", label: loc("Save"), icon: "fa-solid fa-check", default: true, callback: (event, button) => [...button.form.querySelectorAll(".ct-pick input:checked")].map(i => i.name) },
+      { action: "cancel", label: loc("Cancel"), icon: "fa-solid fa-xmark", callback: () => null }
+    ],
+    rejectClose: false
+  });
+}
+
+/** Choose the tags a creature carries (the base actor, so every token of it has them). */
+async function editActorTags(actor) {
+  if (!actor || !game.user.isGM) return;
+  const base = actor.isToken ? (game.actors.get(actor.id) ?? actor) : actor;
+  const ids = await pickTags(loc("ActorTitle", { name: base.name }), actorTags(base), loc("ActorHint"));
+  if (ids) await base.setFlag(MOD, "tags", ids);
+}
+
+/** Choose this combat's tags: anything the GM ticks or unticks against the creatures' own tags is kept on the combat. */
+async function editCombatTags(combat) {
+  if (!combat || !game.user.isGM) return;
+  const gathered = gatheredTags(combat), current = combatTags(combat).map(t => t.id);
+  const ids = await pickTags(loc("CombatTitle"), current, loc("CombatHint"));
+  if (!ids) return;
+  const chosen = new Set(ids);
+  await combat.update({ [`flags.${MOD}`]: { added: ids.filter(id => !gathered.has(id)), removed: [...gathered].filter(id => !chosen.has(id)) } });
+}
+
+// ---------------------------------------------------------------- showing them
+
+/** Show a combat's tags to the players: the banner (on every screen), the chat card, and the tracker. */
+const revealing = new Set(); // (several creatures roll initiative at once: show the tags only once)
+async function reveal(combat) {
+  if (!game.user.isGM || !combat || isRevealed(combat) || revealing.has(combat.id)) return;
+  const tags = combatTags(combat);
+  if (!tags.length) return;
+  revealing.add(combat.id);
+  try { await combat.setFlag(MOD, "revealed", true); } finally { revealing.delete(combat.id); }
+  if (game.settings.get(MOD, "chat")) {
+    const items = tags.map(t => `<li><i class="${esc(t.icon)}"></i> <b>${esc(t.name)}</b>: ${esc(t.text)}</li>`).join("");
+    await ChatMessage.create({ speaker: { alias: loc("Speaker") }, content: `<div class="ct-chat"><h3><i class="fa-solid fa-tags"></i> ${esc(loc("ChatTitle"))}</h3><ul>${items}</ul></div>` });
+  }
+}
+
+async function hide(combat) {
+  if (game.user.isGM && combat) await combat.setFlag(MOD, "revealed", false);
+}
+
+/** The banner across the top of the screen. Click it, or wait, and it goes. */
+function showBanner(combat) {
+  if (!game.settings.get(MOD, "banner")) return;
+  const tags = combatTags(combat);
+  if (!tags.length) return;
+  document.querySelector(".ct-banner")?.remove();
+  const el = document.createElement("div");
+  el.className = "ct-banner";
+  el.innerHTML = `<header><i class="fa-solid fa-tags"></i> ${esc(loc("BannerTitle"))}</header>
+    <ul>${tags.map(t => `<li><i class="${esc(t.icon)}"></i><div><b>${esc(t.name)}</b><span>${esc(t.text)}</span></div></li>`).join("")}</ul>
+    <footer>${esc(loc("BannerClose"))}</footer>`;
+  document.body.append(el);
+  requestAnimationFrame(() => el.classList.add("open"));
+  const close = () => { el.classList.remove("open"); setTimeout(() => el.remove(), 400); };
+  el.addEventListener("click", close);
+  setTimeout(close, Math.max(4, Number(game.settings.get(MOD, "bannerSeconds")) || 15) * 1000);
+}
+
+/** The row of tags under the combat tracker's header. The GM always sees it, with controls; the players once it is shown. */
+function decorateTracker(app, html) {
+  const root = html instanceof HTMLElement ? html : html?.[0];
+  if (!root) return;
+  root.querySelector(".ct-strip")?.remove();
+  const combat = app.viewed ?? game.combat;
+  if (!combat) return;
+  const tags = combatTags(combat), shown = isRevealed(combat), gm = game.user.isGM;
+  if (!gm && (!shown || !tags.length)) return;
+  const bad = new Set(conflicts(tags).flat()), byId = tagMap();
+  const strip = document.createElement("div");
+  strip.className = `ct-strip${shown ? "" : " hidden-tags"}`;
+  const chips = tags.map(t => {
+    const clash = bad.has(t.id) ? t.excludes.filter(x => tags.some(o => o.id === x)).map(x => byId.get(x)?.name).join(", ") : "";
+    const tip = `<b>${esc(t.name)}</b><br>${esc(t.text)}${clash ? `<br><em>${esc(loc("Clash", { tags: clash }))}</em>` : ""}`;
+    return `<span class="ct-chip${clash ? " clash" : ""}" data-id="${esc(t.id)}" data-tooltip-html="${esc(tip)}"><i class="${esc(t.icon)}"></i>${esc(t.name)}</span>`;
+  }).join("");
+  const controls = gm ? `<span class="ct-controls">
+      <a data-ct="edit" data-tooltip="${esc(loc("EditCombat"))}"><i class="fa-solid fa-pen-to-square"></i></a>
+      <a data-ct="${shown ? "hide" : "reveal"}" data-tooltip="${esc(loc(shown ? "HideTip" : "RevealTip"))}"><i class="fa-solid ${shown ? "fa-eye" : "fa-eye-slash"}"></i></a>
+    </span>` : "";
+  strip.innerHTML = `<i class="fa-solid fa-tags ct-lead"></i><span class="ct-chips">${chips || `<em class="ct-none">${esc(loc("None"))}</em>`}</span>${controls}`;
+  strip.querySelector('[data-ct="edit"]')?.addEventListener("click", () => editCombatTags(combat));
+  strip.querySelector('[data-ct="reveal"]')?.addEventListener("click", () => reveal(combat));
+  strip.querySelector('[data-ct="hide"]')?.addEventListener("click", () => hide(combat));
+  const header = root.querySelector(".combat-tracker-header") ?? root.querySelector("header");
+  if (header) header.after(strip); else root.prepend(strip);
+}
+
+const rerenderTracker = () => { ui.combat?.render(); for (const app of foundry.applications.instances.values()) if (app instanceof foundry.applications.sidebar.tabs.CombatTracker && app !== ui.combat) app.render(); };
+
+// ---------------------------------------------------------------- the tag editor (settings)
+
+class TagEditor extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "combat-tags-editor", tag: "form", classes: ["combat-tags-editor"],
+    window: { title: "COMBATTAGS.EditorTitle", icon: "fa-solid fa-tags", resizable: true },
+    position: { width: 720, height: 640 },
+    form: { handler: TagEditor.#save, closeOnSubmit: true },
+    actions: { add: TagEditor.#add, remove: TagEditor.#remove, reset: TagEditor.#reset }
+  };
+
+  #tags = null;
+
+  async _renderHTML() {
+    this.#tags ??= allTags();
+    const tags = this.#tags;
+    const rows = tags.map((t, i) => `
+      <fieldset class="ct-row" data-index="${i}">
+        <div class="ct-row-head">
+          <i class="${esc(t.icon)} ct-preview"></i>
+          <input type="text" name="name-${i}" value="${esc(t.name)}" placeholder="${esc(loc("TagName"))}">
+          <input type="text" name="icon-${i}" value="${esc(t.icon)}" placeholder="fa-solid fa-tag" data-tooltip="${esc(loc("IconTip"))}">
+          <button type="button" data-action="remove" data-index="${i}" data-tooltip="${esc(loc("Delete"))}"><i class="fa-solid fa-trash"></i></button>
+        </div>
+        <textarea name="text-${i}" rows="2">${esc(t.text)}</textarea>
+        <label class="ct-excl">${esc(loc("Excludes"))}
+          <select name="excludes-${i}" multiple>${tags.map((o, j) => j === i ? "" : `<option value="${esc(o.id)}" ${t.excludes.includes(o.id) ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
+        </label>
+        <input type="hidden" name="id-${i}" value="${esc(t.id)}">
+      </fieldset>`).join("");
+    return `<div class="ct-editor-body"><p class="hint">${esc(loc("EditorHint"))}</p>${rows}</div>
+      <footer class="form-footer">
+        <button type="button" data-action="add"><i class="fa-solid fa-plus"></i> ${esc(loc("AddTag"))}</button>
+        <button type="button" data-action="reset"><i class="fa-solid fa-rotate-left"></i> ${esc(loc("ResetTags"))}</button>
+        <button type="submit"><i class="fa-solid fa-floppy-disk"></i> ${esc(loc("Save"))}</button>
+      </footer>`;
+  }
+
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelectorAll('input[name^="icon-"]').forEach(inp => inp.addEventListener("input", () => { const p = inp.closest(".ct-row").querySelector(".ct-preview"); p.className = `${inp.value || "fa-solid fa-tag"} ct-preview`; }));
+  }
+
+  /** What the form holds now (so adding or removing a row keeps unsaved edits). */
+  #read() {
+    const form = this.element, fd = new foundry.applications.ux.FormDataExtended(form).object;
+    return this.#tags.map((t, i) => ({
+      id: fd[`id-${i}`] ?? t.id, name: String(fd[`name-${i}`] ?? t.name).trim() || t.name, icon: String(fd[`icon-${i}`] ?? t.icon).trim(),
+      text: String(fd[`text-${i}`] ?? t.text), excludes: [...(form.querySelector(`select[name="excludes-${i}"]`)?.selectedOptions ?? [])].map(o => o.value)
+    }));
+  }
+
+  static #add() { this.#tags = this.#read(); this.#tags.push({ id: foundry.utils.randomID(8), name: loc("NewTag"), icon: "fa-solid fa-tag", text: "", excludes: [] }); this.render(); }
+  static #remove(event, target) { const i = Number(target.dataset.index); this.#tags = this.#read(); const gone = this.#tags.splice(i, 1)[0]; for (const t of this.#tags) t.excludes = t.excludes.filter(x => x !== gone?.id); this.render(); }
+  static async #reset() {
+    const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: loc("ResetTags") }, content: `<p>${esc(loc("ResetConfirm"))}</p>` });
+    if (ok) { this.#tags = foundry.utils.deepClone(DEFAULT_TAGS); this.render(); }
+  }
+  static async #save() {
+    const tags = this.#read();
+    // exclusions only need naming on one side; keep them tidy on both
+    const byId = new Map(tags.map(t => [t.id, t]));
+    for (const t of tags) for (const x of t.excludes) { const o = byId.get(x); if (o && !o.excludes.includes(t.id)) o.excludes.push(t.id); }
+    await game.settings.set(MOD, "tags", tags);
+    rerenderTracker();
+  }
+}
+
+// ---------------------------------------------------------------- hooks
+
+Hooks.once("init", () => {
+  const reg = (key, data) => game.settings.register(MOD, key, { scope: "world", config: true, ...data });
+  game.settings.register(MOD, "tags", { scope: "world", config: false, type: Object, default: DEFAULT_TAGS, onChange: () => rerenderTracker() });
+  game.settings.registerMenu(MOD, "editor", { name: "COMBATTAGS.EditorName", label: "COMBATTAGS.EditorLabel", hint: "COMBATTAGS.EditorMenuHint", icon: "fa-solid fa-tags", type: TagEditor, restricted: true });
+  reg("revealOn", { name: "COMBATTAGS.RevealOnName", hint: "COMBATTAGS.RevealOnHint", type: String, default: "initiative",
+    choices: { initiative: "COMBATTAGS.RevealInitiative", start: "COMBATTAGS.RevealStart", manual: "COMBATTAGS.RevealManual" } });
+  reg("banner", { name: "COMBATTAGS.BannerName", hint: "COMBATTAGS.BannerHint", type: Boolean, default: true });
+  reg("bannerSeconds", { name: "COMBATTAGS.BannerSecondsName", hint: "COMBATTAGS.BannerSecondsHint", type: Number, default: 15, range: { min: 4, max: 60, step: 1 } });
+  reg("chat", { name: "COMBATTAGS.ChatName", hint: "COMBATTAGS.ChatHint", type: Boolean, default: true });
+  reg("flux", { name: "COMBATTAGS.FluxName", hint: "COMBATTAGS.FluxHint", type: Boolean, default: true });
+});
+
+Hooks.once("ready", () => {
+  game.modules.get(MOD).api = { allTags, actorTags, combatTags, editActorTags, editCombatTags, reveal, hide, DEFAULT_TAGS };
+});
+
+Hooks.on("renderCombatTracker", decorateTracker);
+
+// initiative rolled (the first time anyone in the combat has one)
+Hooks.on("updateCombatant", (combatant, changes) => {
+  if (!game.user.isGM || game.users.activeGM !== game.user) return;
+  if (!("initiative" in changes) || changes.initiative === null) return;
+  if (game.settings.get(MOD, "revealOn") !== "initiative") return;
+  reveal(combatant.parent);
+});
+
+Hooks.on("updateCombat", async (combat, changes, options) => {
+  const flags = changes.flags?.[MOD];
+  if (flags) {
+    rerenderTracker();
+    if (flags.revealed === true) showBanner(combat);
+  }
+  if (!game.user.isGM || game.users.activeGM !== game.user) return;
+  // the combat starts
+  if (changes.round === 1 && (combat.previous?.round ?? 0) === 0 && game.settings.get(MOD, "revealOn") !== "manual") reveal(combat);
+  // a new round: Initiative Flux rerolls everyone
+  if ("round" in changes && options?.direction === 1 && changes.round > 1 && game.settings.get(MOD, "flux") && combatTags(combat).some(t => t.id === "flux")) {
+    const ids = combat.combatants.map(c => c.id);
+    await combat.resetAll({ updateTurn: false });
+    await combat.rollInitiative(ids, { updateTurn: false, messageOptions: { flavor: loc("FluxFlavor") } });
+    await combat.update({ turn: 0 });
+    ChatMessage.create({ speaker: { alias: loc("Speaker") }, content: `<p><i class="fa-solid fa-shuffle"></i> ${esc(loc("FluxChat", { round: changes.round }))}</p>` });
+  }
+});
+
+// a creature's tags changed, or creatures came or went: the tracker shows the new set
+Hooks.on("updateActor", (actor, changes) => { if (changes.flags?.[MOD]) rerenderTracker(); });
+Hooks.on("createCombatant", rerenderTracker);
+Hooks.on("deleteCombatant", rerenderTracker);
+
+// choosing a creature's tags: the actor directory's menu, and a button on the sheet
+Hooks.on("getActorContextOptions", (app, options) => {
+  options.push({
+    label: "COMBATTAGS.ActorMenu", icon: "fa-solid fa-tags", visible: () => game.user.isGM,
+    onClick: (event, li) => editActorTags(game.actors.get(li.closest("[data-entry-id]")?.dataset.entryId))
+  });
+});
+Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+  if (!game.user.isGM || !(app.document instanceof Actor)) return;
+  controls.push({ icon: "fa-solid fa-tags", label: "COMBATTAGS.ActorMenu", action: "combatTags", onClick: () => editActorTags(app.document) });
+});
+Hooks.on("getActorSheetHeaderButtons", (app, buttons) => { // (sheets still on the older kind of window)
+  if (!game.user.isGM || !(app.document instanceof Actor)) return;
+  buttons.unshift({ label: loc("ActorButton"), class: "combat-tags", icon: "fa-solid fa-tags", onclick: () => editActorTags(app.document) });
+});
