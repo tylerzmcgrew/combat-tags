@@ -34,6 +34,37 @@ const DEFAULT_TAGS = [
   { id: "minion", name: "Minion", group: "foes", icon: "fa-solid fa-users", text: "This combat has creatures that are considered a minion. Minions are easier to kill.", excludes: [] }
 ];
 
+/**
+ * D&D 5e has no stamina, mana or action points: in a 5e world these tags speak its language instead
+ * (Mana Adept is Spellcaster, Stamina Adept is Recharge, Boss means legendary actions...).
+ * A tag the GM has renamed or reworded keeps the GM's words.
+ */
+const DND5E_WORDING = {
+  lair: { text: "The lair itself takes part in the encounter: lair actions, regional effects or hazards." },
+  initiator: { text: "The enemy can change its place in the initiative order, or act outside it." },
+  player: { text: "This combat has creatures with features similar or identical to the options players choose for their characters (class features, feats, spells)." },
+  mana: { name: "Spellcaster", text: "This combat has creatures that cast spells: expect spell slots, concentration and spells that can be countered." },
+  stamina: { name: "Recharge", icon: "fa-solid fa-battery-half", text: "This combat has creatures with powerful abilities that come back on a recharge roll (Recharge 5–6) or can be used only a few times a day." },
+  boss: { text: "This combat has a boss: a creature with Legendary Actions, Legendary Resistance or Lair Actions." },
+  minion: { text: "This combat has creatures that are considered minions: they go down easily." }
+};
+const isDnd5e = () => game.system?.id === "dnd5e";
+/** The default tags for this world's system. */
+function defaultTags() {
+  const tags = foundry.utils.deepClone(DEFAULT_TAGS);
+  if (isDnd5e()) for (const t of tags) Object.assign(t, DND5E_WORDING[t.id] ?? {});
+  return tags;
+}
+/** A default tag still in its DC20 wording (not changed by the GM): in a 5e world, show the 5e wording. */
+function localWording(t) {
+  const w = isDnd5e() && DND5E_WORDING[t.id], dc20 = DEFAULT_TAGS.find(d => d.id === t.id);
+  if (!w || !dc20) return t;
+  if (t.name === dc20.name && w.name) t.name = w.name;
+  if (t.text === dc20.text && w.text) t.text = w.text;
+  if (t.icon === dc20.icon && w.icon) t.icon = w.icon;
+  return t;
+}
+
 /** The groups the tags are shown in, in this order. A tag with no group (or an unknown one) goes in "Other". */
 const GROUPS = [
   { id: "tactics", color: "#5b8def" },     // how cleverly the enemy fights
@@ -51,7 +82,7 @@ const groupColor = id => (GROUPS.find(g => g.id === id) ?? GROUPS.at(-1)).color;
 
 /** Every tag, in the GM's order. Exclusions are made two-way, so a tag only has to name the other once. */
 function allTags() {
-  const list = foundry.utils.deepClone(game.settings.get(MOD, "tags") ?? DEFAULT_TAGS).filter(t => t?.id);
+  const list = foundry.utils.deepClone(game.settings.get(MOD, "tags") ?? defaultTags()).filter(t => t?.id).map(localWording);
   const byId = new Map(list.map(t => [t.id, t]));
   const defaults = new Map(DEFAULT_TAGS.map(t => [t.id, t]));
   for (const t of list) {
@@ -332,7 +363,7 @@ class TagEditor extends foundry.applications.api.ApplicationV2 {
   static #remove(event, target) { const i = Number(target.dataset.index); this.#tags = this.#read(); const gone = this.#tags.splice(i, 1)[0]; for (const t of this.#tags) t.excludes = t.excludes.filter(x => x !== gone?.id); this.render(); }
   static async #reset() {
     const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: loc("ResetTags") }, content: `<p>${esc(loc("ResetConfirm"))}</p>` });
-    if (ok) { this.#tags = foundry.utils.deepClone(DEFAULT_TAGS); this.render(); }
+    if (ok) { this.#tags = defaultTags(); this.render(); }
   }
   static async #save() {
     const tags = this.#read();
@@ -348,7 +379,7 @@ class TagEditor extends foundry.applications.api.ApplicationV2 {
 
 Hooks.once("init", () => {
   const reg = (key, data) => game.settings.register(MOD, key, { scope: "world", config: true, ...data });
-  game.settings.register(MOD, "tags", { scope: "world", config: false, type: Object, default: DEFAULT_TAGS, onChange: () => { rerenderTracker(); refreshHudSoon(); } });
+  game.settings.register(MOD, "tags", { scope: "world", config: false, type: Object, default: defaultTags(), onChange: () => { rerenderTracker(); refreshHudSoon(); } });
   game.settings.registerMenu(MOD, "editor", { name: "COMBATTAGS.EditorName", label: "COMBATTAGS.EditorLabel", hint: "COMBATTAGS.EditorMenuHint", icon: "fa-solid fa-tags", type: TagEditor, restricted: true });
   reg("revealOn", { name: "COMBATTAGS.RevealOnName", hint: "COMBATTAGS.RevealOnHint", type: String, default: "initiative",
     choices: { initiative: "COMBATTAGS.RevealInitiative", start: "COMBATTAGS.RevealStart", manual: "COMBATTAGS.RevealManual" } });
@@ -360,7 +391,7 @@ Hooks.once("init", () => {
 });
 
 Hooks.once("ready", () => {
-  game.modules.get(MOD).api = { allTags, actorTags, combatTags, editActorTags, editCombatTags, reveal, hide, DEFAULT_TAGS };
+  game.modules.get(MOD).api = { allTags, actorTags, combatTags, editActorTags, editCombatTags, reveal, hide, DEFAULT_TAGS, DND5E_WORDING, defaultTags };
 });
 
 Hooks.on("renderCombatTracker", decorateTracker);

@@ -2,7 +2,7 @@
   "id": "combat-tags",
   "title": "Combat Tags",
   "description": "Tag a combat with what kind of fight it is (Cunning, Ruthless, Boss, Minion, Lair...). The players see the tags when initiative is rolled. Works with DC20 and D&D 5e.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "authors": [
     {
       "name": "Tyler McGrew",
